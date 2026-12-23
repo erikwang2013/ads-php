@@ -12,7 +12,10 @@ namespace erik\support;
 
 use Erikwang2013\Poster\Captcha\CaptchaManager;
 use Erikwang2013\Poster\Drivers\DriverFactory;
+use Erikwang2013\Poster\PosterConfig;
+use Erikwang2013\Poster\Storage\RedisStorage;
 use Erikwang2013\Poster\Storage\StorageFactory;
+use Erikwang2013\Poster\Storage\StorageInterface;
 
 class CaptchaService
 {
@@ -20,8 +23,29 @@ class CaptchaService
 
     public function __construct()
     {
+        // Alpine(glibc 缺失) 的 PHP 未定义 GLOB_BRACE，包内 glob(..., GLOB_BRACE) 会 fatal；
+        // 关闭图片背景目录，改用内置程序化背景。
+        if (!defined('GLOB_BRACE')) {
+            PosterConfig::merge(['captcha' => ['background_dir' => null]]);
+        }
         // 固定 GD 驱动：imagick 自动探测在该环境下 clone() 未初始化资源会崩
-        $this->manager = new CaptchaManager(DriverFactory::create('gd'), StorageFactory::create());
+        $this->manager = new CaptchaManager(DriverFactory::create('gd'), self::createStorage());
+    }
+
+    /**
+     * 验证码答案必须跨节点共享：用项目统一 redis() 连接（读取 REDIS_HOST/密码/前缀），
+     * 包内 RedisStorage 默认硬编码 127.0.0.1:6379 且不带密码，多节点/Docker 下不可用。
+     */
+    private static function createStorage(): StorageInterface
+    {
+        try {
+            $redis = redis();
+            if ($redis instanceof \Redis) {
+                return new RedisStorage($redis);
+            }
+        } catch (\Throwable $e) {
+        }
+        return StorageFactory::create('file');
     }
 
     /**

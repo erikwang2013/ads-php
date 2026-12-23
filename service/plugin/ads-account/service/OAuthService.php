@@ -9,6 +9,7 @@ use plugin\ads_account\model\PlatformAccount;
 use plugin\ads_account\model\AuthToken;
 use plugin\ads_platform\src\AdapterRegistry;
 use erik\support\CacheService;
+use Illuminate\Database\Capsule\Manager as DB;
 use Throwable;
 use RuntimeException;
 use InvalidArgumentException;
@@ -53,19 +54,27 @@ class OAuthService
 
         $tokenData = $adapter->exchangeToken($code, $authToken->redirect_uri);
 
-        $account = PlatformAccount::create([
-            'platform'                => $platform,
-            'account_id_on_platform'  => $tokenData['advertiser_ids'][0] ?? '0',
-            'access_token'            => $tokenData['access_token'],
-            'refresh_token'           => $tokenData['refresh_token'] ?? '',
-            'token_expires_at'        => now()->addSeconds($tokenData['expires_in'] ?? 86400),
-            'status'                  => 1,
-        ]);
-
-        // fetch account name for all advertiser_ids
+        // 外部账号信息查询放在事务外，避免网络调用期间占用数据库事务
+        $infos = [];
         if (!empty($tokenData['advertiser_ids'])) {
             try {
                 $infos = $adapter->fetchAccountInfo($tokenData['access_token']);
+            } catch (Throwable $e) {
+                // account name fetch failure doesn't block binding
+            }
+        }
+
+        $account = DB::transaction(function () use ($platform, $tokenData, $infos, $authToken) {
+            $account = PlatformAccount::create([
+                'platform'                => $platform,
+                'account_id_on_platform'  => $tokenData['advertiser_ids'][0] ?? '0',
+                'access_token'            => $tokenData['access_token'],
+                'refresh_token'           => $tokenData['refresh_token'] ?? '',
+                'token_expires_at'        => now()->addSeconds($tokenData['expires_in'] ?? 86400),
+                'status'                  => 1,
+            ]);
+
+            if (is_array($infos)) {
                 foreach ($infos as $info) {
                     PlatformAccount::updateOrCreate(
                         [
@@ -81,12 +90,13 @@ class OAuthService
                         ]
                     );
                 }
-            } catch (Throwable $e) {
-                // account name fetch failure doesn't block binding
             }
-        }
 
-        $authToken->delete();
+            $authToken->delete();
+
+            return $account;
+        });
+
         CacheService::flush('cache:accounts:');
 
         return $account;

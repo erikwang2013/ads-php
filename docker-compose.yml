@@ -38,6 +38,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     volumes:
       - ./service/.env:/app/.env
+      - uploads_data:/app/public/uploads
     restart: unless-stopped
 
   nginx:
@@ -52,3 +53,4 @@ services:
 volumes:
   mysql_data:
   redis_data:
+  uploads_data:

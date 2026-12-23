@@ -44,14 +44,13 @@ class ReplayGuardMiddleware implements MiddlewareInterface
             return $this->block('Request timestamp expired');
         }
 
-        // Nonce uniqueness check (Redis)
+        // Nonce uniqueness check (Redis, atomic SET NX EX)
         try {
             $redis = redis();
             $key = 'nonce:' . $nonce;
-            if ($redis->exists($key)) {
+            if ($redis->set($key, '1', ['nx', 'ex' => $this->timeWindow * 2]) === false) {
                 return $this->block('Duplicate nonce — possible replay attack');
             }
-            $redis->setex($key, $this->timeWindow * 2, '1');
         } catch (\Throwable $e) {
             // Redis unavailable → allow through
         }

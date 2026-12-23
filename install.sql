@@ -94,9 +94,9 @@ CREATE TABLE IF NOT EXISTS `ads_report_metrics` (
     `id` BIGINT UNSIGNED PRIMARY KEY,
     `platform_account_id` BIGINT UNSIGNED NOT NULL,
     `platform` VARCHAR(32) NOT NULL,
-    `campaign_id` BIGINT UNSIGNED DEFAULT NULL,
-    `ad_group_id` BIGINT UNSIGNED DEFAULT NULL,
-    `creative_id` BIGINT UNSIGNED DEFAULT NULL,
+    `campaign_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `ad_group_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `creative_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
     `date` DATE NOT NULL,
     `granularity` VARCHAR(16) DEFAULT 'daily',
     `cost` BIGINT DEFAULT 0,
@@ -112,6 +112,16 @@ CREATE TABLE IF NOT EXISTS `ads_report_metrics` (
     INDEX `idx_date` (`date`),
     INDEX `idx_campaign_date` (`campaign_id`, `date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 升级兼容：旧库唯一键列允许 NULL（MySQL 唯一索引允许多个 NULL 会破坏幂等），
+-- 统一归零并收紧为 NOT NULL；全新安装时为空操作。
+UPDATE `ads_report_metrics` SET `campaign_id` = 0 WHERE `campaign_id` IS NULL;
+UPDATE `ads_report_metrics` SET `ad_group_id` = 0 WHERE `ad_group_id` IS NULL;
+UPDATE `ads_report_metrics` SET `creative_id` = 0 WHERE `creative_id` IS NULL;
+ALTER TABLE `ads_report_metrics`
+    MODIFY `campaign_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    MODIFY `ad_group_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    MODIFY `creative_id` BIGINT UNSIGNED NOT NULL DEFAULT 0;
 
 -- ============================================================================
 -- 3. 素材库 (ads-platform / assets)

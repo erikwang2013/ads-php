@@ -21,8 +21,11 @@ class RetrySyncTask
             echo "Retrying sync for account {$failure->platform_account_id} (attempt {$failure->retry_count})...\n";
             try {
                 // Re-run the sync via DataSyncTask logic for this single account
-                $task = new DataSyncTask();
-                $task->executeSingleAccount($failure->platform_account_id);
+                $ran = (new DataSyncTask())->executeSingleAccount((int) $failure->platform_account_id);
+                if (!$ran) {
+                    echo "  Skipped (sync already running).\n";
+                    continue;
+                }
 
                 DB::table('ads_sync_errors')->where('id', $failure->id)->delete();
                 echo "  Success.\n";

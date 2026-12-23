@@ -75,16 +75,21 @@ class AccountController
      */
     public function sync(Request $request, int $id): \Webman\Http\Response
     {
-        PlatformAccount::findOrFail($id);
+        $account = PlatformAccount::findOrFail($id);
+        $task = new \plugin\ads_task\task\DataSyncTask();
 
         // shortcut: sync runs inside the HTTP request; move to a queue if a platform sync exceeds ~30s.
         try {
-            (new \plugin\ads_task\task\DataSyncTask())->executeSingleAccount($id);
+            $ran = $task->executeSingleAccount($id);
         } catch (Throwable $e) {
+            $task->recordFailure($account, $e);
             return ApiResponse::error($e->getMessage());
         }
 
-        CacheService::flush('cache:accounts:');
+        if (!$ran) {
+            return ApiResponse::error('同步进行中，请稍后重试');
+        }
+
         return ApiResponse::success(null, 'Sync triggered');
     }
 }

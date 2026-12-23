@@ -48,6 +48,16 @@ class SpySyncAdapter implements PlatformAdapter
     public function toggleCampaign(string $accessToken, string $accountId, string $platformId, bool $enabled): void {}
 }
 
+class SpyFailingSyncAdapter extends SpySyncAdapter
+{
+    public function code(): string { return 'spyfail'; }
+    public function fetchReports(string $accessToken, string $accountId, ReportRequest $req): \Generator
+    {
+        throw new RuntimeException('report api down');
+        yield;
+    }
+}
+
 class DataSyncTaskTest extends SqliteTestCase
 {
     protected function setUp(): void
@@ -62,19 +72,23 @@ class DataSyncTaskTest extends SqliteTestCase
         $this->exec('CREATE TABLE ads_campaigns (
             id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT, name TEXT,
             platform_account_id INT, platform_campaign_id TEXT, daily_budget INT, status TEXT,
-            extra TEXT, synced_at TEXT, created_at TEXT, updated_at TEXT)');
+            extra TEXT, synced_at TEXT, created_at TEXT, updated_at TEXT,
+            UNIQUE(platform_account_id, platform_campaign_id))');
         $this->exec('CREATE TABLE ads_ad_groups (
             id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INT, platform_adgroup_id TEXT,
             name TEXT, status TEXT, bid_amount INT, bid_type TEXT, targeting TEXT, extra TEXT,
-            created_at TEXT, updated_at TEXT)');
+            created_at TEXT, updated_at TEXT, UNIQUE(campaign_id, platform_adgroup_id))');
         $this->exec('CREATE TABLE ads_creatives (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ad_group_id INT, platform_creative_id TEXT,
             title TEXT, description TEXT, media_type TEXT, media_urls TEXT, landing_url TEXT,
-            extra TEXT, created_at TEXT, updated_at TEXT)');
+            extra TEXT, created_at TEXT, updated_at TEXT, UNIQUE(ad_group_id, platform_creative_id))');
         $this->exec('CREATE TABLE ads_report_metrics (
             id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT,
-            platform_account_id INT, campaign_id INT, date TEXT, granularity TEXT,
-            cost INT, impressions INT, clicks INT, conversions INT, ctr REAL, cpc REAL, cpm REAL, cvr REAL)');
+            platform_account_id INT, campaign_id INT NOT NULL DEFAULT 0,
+            ad_group_id INT NOT NULL DEFAULT 0, creative_id INT NOT NULL DEFAULT 0,
+            date TEXT, granularity TEXT,
+            cost INT, impressions INT, clicks INT, conversions INT, ctr REAL, cpc REAL, cpm REAL, cvr REAL,
+            UNIQUE(platform, platform_account_id, campaign_id, ad_group_id, creative_id, date, granularity))');
         $this->exec('CREATE TABLE ads_sync_errors (
             id INTEGER PRIMARY KEY AUTOINCREMENT, platform_account_id INT, platform TEXT,
             error_message TEXT, next_retry_at TEXT, created_at TEXT)');
@@ -140,6 +154,29 @@ class DataSyncTaskTest extends SqliteTestCase
         $this->assertSame(2, DB::table('ads_ad_groups')->count());
         $this->assertSame(2, DB::table('ads_creatives')->count());
         $this->assertSame(1, DB::table('ads_report_metrics')->count());
+    }
+
+    public function testFailedSyncRollsBackAllWrites(): void
+    {
+        AdapterRegistry::register(new SpyFailingSyncAdapter());
+        $account = new PlatformAccount([ 'platform' => 'spyfail', 'account_name' => 'Fail Acc',
+            'account_id_on_platform' => 'acc-fail', 'access_token' => 'tok', 'refresh_token' => '',
+            'status' => 1, 'sync_enabled' => true,
+        ]);
+        $account->save();
+
+        try {
+            (new DataSyncTask())->executeSingleAccount((int) $account->id);
+            $this->fail('expected RuntimeException');
+        } catch (RuntimeException $e) {
+            $this->assertSame('report api down', $e->getMessage());
+        }
+
+        $this->assertSame(0, DB::table('ads_campaigns')->count());
+        $this->assertSame(0, DB::table('ads_ad_groups')->count());
+        $this->assertSame(0, DB::table('ads_creatives')->count());
+        $this->assertSame(0, DB::table('ads_report_metrics')->count());
+        $this->assertNull($account->fresh()->last_sync_at);
     }
 
     public function testExecuteSingleAccountThrowsForMissingAccount(): void

@@ -57,18 +57,24 @@ class AssetController
 
         $mediaType = $isVideo ? 'video' : 'image';
 
-        $id = \plugin\ads_platform\model\Campaign::snowflakeId();
-        DB::table('ads_assets')->insert([
-            'id'           => $id,
-            'type'         => $mediaType,
-            'filename'     => $file->getUploadName(),
-            'mime_type'    => $mime,
-            'size'         => $size,
-            'url'          => $url,
-            'width'        => 0,
-            'height'       => 0,
-            'created_at'   => now(),
-        ]);
+        $id = \erik\support\SnowflakeId::next();
+        try {
+            DB::table('ads_assets')->insert([
+                'id'           => $id,
+                'type'         => $mediaType,
+                'filename'     => $file->getUploadName(),
+                'mime_type'    => $mime,
+                'size'         => $size,
+                'url'          => $url,
+                'width'        => 0,
+                'height'       => 0,
+                'created_at'   => now(),
+            ]);
+        } catch (\Throwable $e) {
+            // 插库失败/中断时删除已落盘文件，避免孤儿文件
+            Storage::delete($key);
+            throw $e;
+        }
 
         return ApiResponse::success(['id' => $id, 'url' => $url, 'type' => $mediaType]);
     }
@@ -114,9 +120,12 @@ class AssetController
         $asset = DB::table('ads_assets')->find($id);
         if (!$asset) return ApiResponse::error('Asset not found');
 
-        Storage::deleteUrl((string) $asset->url);
-
+        // 先删库再删文件：删库失败时文件仍在，不会出现 DB 记录指向不存在的文件
         DB::table('ads_assets')->where('id', $id)->delete();
+
+        if (!Storage::deleteUrl((string) $asset->url)) {
+            \support\Log::warning('asset file delete failed', ['url' => $asset->url]);
+        }
         return ApiResponse::success(null, 'Deleted');
     }
 }

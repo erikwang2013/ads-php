@@ -328,7 +328,7 @@ docker compose up -d
 
 MySQL 首次启动会通过挂载的 `install.sql` 建表；`/install` 会再次执行幂等建表 SQL，并把管理员账号与随机密钥写入 `service/.env`（会覆盖上一步的编辑，因此安装向导中数据库用户填 `ads`、密码填根目录 `.env` 的 `DB_PASSWORD`，Redis 密码填 `REDIS_PASSWORD`）。
 
-> 多实例部署必须在 `service/.env` 设置 `JWT_STORAGE=redis`（安装向导会自动写入）；否则 JWT 黑名单落在各实例本地文件，登出/吊销不会跨实例生效。
+> 多实例部署必须在 `service/.env` 设置 `JWT_STORAGE=redis`（安装向导会自动写入）；否则 JWT 黑名单落在各实例本地文件，登出/吊销不会跨实例生效。每个节点还需配置不同的 `SNOWFLAKE_DATACENTER_ID`（0-31），并共享 `service/public/uploads` 上传目录（Compose 已挂载 `uploads_data` 卷；多机请用 NFS/共享卷或对象存储），否则素材上传到一台节点后从另一台读取会 404。
 
 > **生产环境务必设置 `OAUTH_ALLOWED_REDIRECTS`**（逗号分隔白名单，支持通配符）。安装向导会自动写入 `<APP_URL>/*`；手动部署时留空则仅允许与 `APP_URL` 同主机（host）的 redirect 地址，其他地址一律拒绝。
 
@@ -337,6 +337,8 @@ MySQL 首次启动会通过挂载的 `install.sql` 建表；`/install` 会再次
 旧版安装器只写 `APP_ENCRYPTION_KEY` 且使用 `ENCRYPTION_CIPHER=aes-128-ecb`，新版字段加密读取 `ENCRYPTION_KEY`。升级时请把原 `APP_ENCRYPTION_KEY` 的值复制为 `ENCRYPTION_KEY`，并保留旧的 `ENCRYPTION_CIPHER=aes-128-ecb`，直到已加密的 token 全部重新加密完成，再切换到 `aes-256-gcm` 与新密钥。
 
 升级重启后请清理 service 所用 Redis DB 的旧键：`ads:cache:*`（旧账户缓存里可能仍有明文 token）和 `ads:sessions:*`（旧版是 SET，新版是 ZSET，类型冲突会暂时跳过会话限制），或直接 `FLUSHDB`。登录验证码默认强制（`CAPTCHA_ENABLED=true`）；纯 API 客户端需要实现滑块验证码，或显式设为 `false`（会降低爆破防护）。
+
+旧库升级请重新执行 `install.sql` 中 `ads_report_metrics` 末尾的 `UPDATE`/`ALTER` 语句（把 NULL 唯一键列归零并改为 `NOT NULL DEFAULT 0`），否则同步写入的幂等 upsert 与旧数据无法匹配。
 
 ### 本地开发
 
